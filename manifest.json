@@ -1,0 +1,41 @@
+{
+  "files": {
+    "README.md": {
+      "bytes": 5434,
+      "sha256": "d16b64d72efad68a64a33745c803787b7f3c04c8f019902b4352323ee4260ab8"
+    },
+    "compute_open_system.py": {
+      "bytes": 48248,
+      "sha256": "d3002e52832a45c8ec6b91c080ac6910c75a238681717e7e129281d037086c7c"
+    },
+    "data/pc1958_numerical_results.json": {
+      "bytes": 102013,
+      "sha256": "7c7dc084c1090fe6a7c4296ff9f6559d0ad2f1553ba0b7ba24b1ec335164e6c8"
+    },
+    "log.md": {
+      "bytes": 5955,
+      "sha256": "cf24068c64269afbcc0027de82e12cc1c0cc5e207ad88b8d715685758cf96cfd"
+    },
+    "proof.md": {
+      "bytes": 45988,
+      "sha256": "200248b3f75e0203cc7e9c83d788ba93af8ac35821c39056b66236ef862b792e"
+    },
+    "summary.json": {
+      "bytes": 2572,
+      "sha256": "7828a443ce9e76a783740d3e7afe5917d09766cd5dd41e4599e1b28a3aed53c8"
+    },
+    "trace/events.jsonl": {
+      "bytes": 248371,
+      "sha256": "7e66231c82d21fa4291df57037751646b9cddb5868e08aeaa09745d881284616"
+    },
+    "verify.py": {
+      "bytes": 30379,
+      "sha256": "ddea52a7c26e7028358bb7f5bc1f291241db6e7309f245991da93c613a633664"
+    },
+    "verify.sh": {
+      "bytes": 255,
+      "sha256": "38b1a61e4dfbd82c7e73f6ae5dd4f135c0cf87935bd455122769263d8753e78f"
+    }
+  },
+  "problem": "PC-001958"
+}

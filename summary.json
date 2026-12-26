@@ -1,0 +1,58 @@
+{
+  "audits": {
+    "Sp_01_factor": 2,
+    "eq4_corrected_max_err": 2.220705974066734e-16,
+    "eq4_printed_complex_max_err": 0.5045559863010657,
+    "eq4_printed_real_max_err": 0.46357298238239253,
+    "eq5_exponent_max_err": 0.2363844867868048,
+    "kfir_line273_dim_ratio": 1.2374022925092715e-85
+  },
+  "claim": "partial result",
+  "problem": "PC-001958",
+  "slurm_runtime_seconds": 10.208680629730225,
+  "theorem1": {
+    "entropy_ideal_Ne1": 2.220446049250313e-16,
+    "entropy_unshaped_Ne1_N4_g012": 0.22200944335803904,
+    "err_DOC_exact": 2.220446049250313e-16,
+    "err_I_par_rel": 2.6727647100921956e-51,
+    "err_I_perp_rel": 2.6727647100921956e-51,
+    "err_Jminus_exact": 1.3877787807814457e-16,
+    "err_bochner_classical_equiv": 2.220446049250313e-16,
+    "err_diag_binomial": 4.440892098500626e-16,
+    "err_tensor_vs_channel": 1.3877787807814457e-17,
+    "err_universal_g": 2.6727647100921956e-51,
+    "max_unitarity_err": 2.220446049250313e-16,
+    "max_wigner_err": 2.3714374201337736e-16
+  },
+  "theorem2": {
+    "B1_pinem1_arb": "[0.5818652242815963793293453936897086002951890787976458899790 +/- 6.59e-59]",
+    "B1_pinem1_max": 0.5818652242815964,
+    "B1_pinem1_sq_arb": "[0.3385671392282724567514135753966575441261444900750880538253 +/- 6.67e-59]",
+    "B1_pinem1_sq_max": 0.3385671392282725,
+    "B2_pinem1_max": 0.48649868226900317,
+    "comb_B1_0.5_arb": "[0.26119345746211361820298676868906490044341319352010581350813 +/- 5.40e-60]",
+    "comb_B1_1.0_arb": "[0.7786396715061379395898678625465654621956391732297170186616 +/- 3.67e-59]",
+    "comb_B1_3.0_arb": "[0.9726044771163483919887753478669079848844590126237141110984 +/- 2.63e-59]",
+    "graf_addition_max_err": 4.726604209672303e-16,
+    "pinem_2harm_B1_max": 0.7416141178595876,
+    "pinem_2stage_B1_max": 0.8935120413118457,
+    "x1_arb": "[1.8411837813406593026436295136444433224361270390968192643505 +/- 6.89e-59]"
+  },
+  "theorem3": {
+    "adjoint_vs_kraus_max_err": 1.7763568394002505e-14,
+    "dicke_col_sum_err": 0.0,
+    "fig1_ne1_invariance_diff": 0.0,
+    "fig1c_I_peak_SR": 22.943145980774204,
+    "fig1d_I_peak_SR": 48.433913307833826,
+    "fig1d_t_peak_SR": 0.162,
+    "live_Na3_contrast_err": 0.0,
+    "magic_angle_Jnn_k0a_0.08": -6.230010664391696
+  },
+  "theorem4": {
+    "CsPbBr3_200keV_r10_SNR1_pinem_eta001": 0.0011579922000406195,
+    "NV_200keV_r10_SNR1_pinem_eta001": 5.317800211548068e-06,
+    "SiV_200keV_r10_SNR1_pinem_eta001": 8.838705487998241e-05,
+    "homodyne_fock_mean_err": 9.87820936160233e-12,
+    "homodyne_fock_var_err": 6.764722115804034e-11
+  }
+}
