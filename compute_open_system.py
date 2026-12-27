@@ -800,7 +800,13 @@ def run_open_system_suite() -> dict:
 
 
 def optimize_multi_harmonic_pinem() -> dict:
-    """Part 3: Optimize fundamental bunching |B_1| for 1-stage, 2-harmonic, 3-harmonic, and 2-stage cascaded PINEM."""
+    """Part 3: Optimize fundamental bunching |B_1| for 1-stage, 2-harmonic, 3-harmonic, and 2-stage cascaded PINEM.
+
+    Note: 1-stage and 2-stage cascaded results reproduce and refine Yalunin, Feist & Ropers
+    (arXiv:2103.10921v2, Phys. Rev. Research 3, L032036, 2021). Single-zone H-harmonic pure phase
+    modulation obeys the exact reduction B_1 = (1/2pi) int exp(i theta + i sum_h u_h sin(h theta + psi_h)) dtheta
+    with u_h = 2 a_h sin(h zeta), which we cross-check against M=256/512/1024 FFT propagation.
+    """
     # Exact 1-stage ceiling: max_x J1(x)
     x_grid = np.linspace(0.0, 4.0, 40001)
     j1_vals = jv(1, x_grid)
@@ -809,112 +815,225 @@ def optimize_multi_harmonic_pinem() -> dict:
     x1_opt = float(res1.x[0])
     b1_1stage = float(jv(1, x1_opt))
 
-    # 2-harmonic single-zone pure phase modulation + drift (classical/quantum linear-dispersion equivalence):
-    # psi(theta) = exp[-i(a1 cos(theta) + a2 cos(2 theta + psi))] -> in energy space with quadratic drift zeta:
-    # Compute B_1 = sum_n c_n^* c_{n+1} via FFT (M=256 points, exact to <1e-15!).
+    # Multi-harmonic single-zone pure phase modulation + drift zeta (FFT grid M=256, verified at M=512, 1024).
+    # Periodicity: n^2 == n (mod 2) implies zeta -> zeta + pi only shifts theta -> theta + pi, leaving |B_1| invariant.
     M = 256
     thetas = 2.0 * math.pi * np.arange(M) / M
-    ns = np.fft.fftfreq(M, d=1.0 / M)  # integer orders -M/2 .. M/2 - 1
+    ns = np.fft.fftfreq(M, d=1.0 / M)
+    ns2 = ns**2
+    ejth = np.exp(1j * thetas)
 
-    def b1_multiharm(params, n_harm: int) -> float:
+    def batch_multiharm(zetas: np.ndarray, amps: np.ndarray, phs: np.ndarray) -> np.ndarray:
+        bsz, nh = amps.shape
+        phi_t = amps[:, 0:1] * np.cos(thetas[None, :])
+        for h in range(1, nh):
+            phi_t = phi_t + amps[:, h:h + 1] * np.cos((h + 1) * thetas[None, :] + phs[:, h - 1:h])
+        ck = (np.fft.fft(np.exp(-1j * phi_t), axis=1) / M) * np.exp(-1j * zetas[:, None] * ns2[None, :])
+        psi_z = np.fft.ifft(ck, axis=1) * M
+        prob = np.abs(psi_z)**2
+        prob /= np.mean(prob, axis=1, keepdims=True)
+        return np.abs(np.mean(prob * ejth[None, :], axis=1))
+
+    def b1_multiharm(params, n_harm: int, m_loc: int = M) -> float:
+        tt = thetas if m_loc == M else 2.0 * math.pi * np.arange(m_loc) / m_loc
+        n2_loc = ns2 if m_loc == M else np.fft.fftfreq(m_loc, d=1.0 / m_loc)**2
+        ej = ejth if m_loc == M else np.exp(1j * tt)
         zeta = params[0]
         amps = params[1:1 + n_harm]
-        phases = np.concatenate([[0.0], params[1 + n_harm:]])
-        phi_t = np.zeros(M, dtype=np.float64)
-        for h in range(n_harm):
-            phi_t += amps[h] * np.cos((h + 1) * thetas + phases[h])
-        psi0 = np.exp(-1j * phi_t)
-        ck = np.fft.fft(psi0) / M
-        ck_z = ck * np.exp(-1j * zeta * ns**2)
-        psi_z = np.fft.ifft(ck_z) * M
+        phs = params[1 + n_harm:]
+        phi_t = amps[0] * np.cos(tt)
+        for h in range(1, n_harm):
+            phi_t = phi_t + amps[h] * np.cos((h + 1) * tt + phs[h - 1])
+        ck = (np.fft.fft(np.exp(-1j * phi_t)) / m_loc) * np.exp(-1j * zeta * n2_loc)
+        psi_z = np.fft.ifft(ck) * m_loc
         prob = np.abs(psi_z)**2
         prob /= np.mean(prob)
-        return float(abs(np.mean(prob * np.exp(1j * thetas))))
+        return float(abs(np.mean(prob * ej)))
 
-    # Note: pure single-zone phase modulation followed by ballistic drift zeta (linear dispersion):
-    # For fixed moderate modulation bandwidth |a_h| <= 8:
-    # Check both optimal |a_1, a_2| in [0, 8] and optimal pure drift (2-harm & 3-harm)
+    def b1_u_exact(u: np.ndarray, phs: np.ndarray, m_loc: int = 1024) -> float:
+        tt = 2.0 * math.pi * np.arange(m_loc) / m_loc
+        s = u[0] * np.sin(tt)
+        for h in range(1, len(u)):
+            s = s + u[h] * np.sin((h + 1) * tt + phs[h - 1])
+        return float(abs(np.mean(np.exp(1j * (tt + s)))))
+
     rng = np.random.default_rng(19580002)
     harm_results = {}
+    prev_best_params = None
     for nh, max_amp in [(2, 6.0), (3, 6.0)]:
-        best_val = 0.0
-        best_p = None
-        for _ in range(120):
-            zeta = rng.uniform(0.02, 0.8)
-            amps = rng.uniform(0.0, max_amp, size=nh)
-            phs = rng.uniform(-math.pi, math.pi, size=nh - 1)
-            p0 = np.concatenate([[zeta], amps, phs])
-            val = b1_multiharm(p0, nh)
+        bsz = 5000 if nh == 2 else 6000
+        zs = rng.uniform(0.0, math.pi, bsz)
+        zs[:bsz // 2] = rng.uniform(0.0, 0.8, bsz // 2)
+        ams = rng.uniform(0.0, max_amp, size=(bsz, nh))
+        phs = rng.uniform(-math.pi, math.pi, size=(bsz, nh - 1))
+        vals = batch_multiharm(zs, ams, phs)
+        top_idx = np.argsort(vals)[-20:][::-1]
+        seeds = [np.concatenate([[zs[i]], ams[i], phs[i]]) for i in top_idx]
+        # Guarantee nested-family monotonicity by seeding from previous lower-harmonic optimum with a_nh = 0
+        if prev_best_params is not None:
+            p_prev = prev_best_params
+            seeds.append(np.concatenate([[p_prev[0]], p_prev[1:nh], [0.0], p_prev[nh:], [0.0]]))
+            seeds.append(np.concatenate([[0.24], p_prev[1:nh], [0.4], np.zeros(nh - 1)]))
+        # Add structured near-sawtooth seeds at small zeta
+        for a1 in (4.0, 5.0):
+            base_amps = [a1 / (h + 1) for h in range(nh)]
+            seeds.append(np.concatenate([[0.24], base_amps, np.zeros(nh - 1)]))
+            seeds.append(np.concatenate([[0.24], base_amps, [math.pi] * (nh - 1)]))
+
+        bounds = [(0.0, math.pi)] + [(0.0, max_amp)] * nh + [(-2.0 * math.pi, 2.0 * math.pi)] * (nh - 1)
+        best_val = -1.0
+        best_x = None
+        for p0 in seeds:
+            res = minimize(lambda p: -b1_multiharm(p, nh), p0, method="L-BFGS-B", bounds=bounds)
+            val = -float(res.fun)
             if val > best_val:
                 best_val = val
-                best_p = p0
-        res = minimize(
-            lambda p: -b1_multiharm(p, nh) if np.all(np.abs(p[1:1 + nh]) <= max_amp) and p[0] >= 0.0 else 0.0,
-            best_p,
+                best_x = res.x.copy()
+        # Final Nelder-Mead polish within bounds
+        res_nm = minimize(
+            lambda p: -b1_multiharm(p, nh) if (0.0 <= p[0] <= math.pi and np.all((p[1:1 + nh] >= 0.0) & (p[1:1 + nh] <= max_amp))) else 0.0,
+            best_x,
             method="Nelder-Mead",
-            options={"maxiter": 4000, "xatol": 1e-10, "fatol": 1e-12},
+            options={"maxiter": 4000, "xatol": 1e-11, "fatol": 1e-14},
         )
-        b1_best = -float(res.fun)
+        if -float(res_nm.fun) > best_val:
+            best_val = -float(res_nm.fun)
+            best_x = res_nm.x.copy()
+        # Normalize phases into (-pi, pi]
+        rel_phs = [float((ph + math.pi) % (2.0 * math.pi) - math.pi) for ph in best_x[1 + nh:]]
+        amps_opt = [float(x) for x in best_x[1:1 + nh]]
+        zeta_opt = float(best_x[0])
+        u_eff = [float(2.0 * amps_opt[h] * math.sin((h + 1) * zeta_opt)) for h in range(nh)]
+        b1_u_check = b1_u_exact(np.array(u_eff), np.array(rel_phs), m_loc=1024)
+        b1_m512 = b1_multiharm(np.concatenate([[zeta_opt], amps_opt, rel_phs]), nh, m_loc=512)
+        b1_m1024 = b1_multiharm(np.concatenate([[zeta_opt], amps_opt, rel_phs]), nh, m_loc=1024)
+        assert abs(b1_u_check - best_val) < 1e-11, f"u-space mismatch nh={nh}: {b1_u_check} vs {best_val}"
+        assert abs(b1_m1024 - best_val) < 1e-11, f"M=1024 mismatch nh={nh}: {b1_m1024} vs {best_val}"
+        prev_best_params = np.concatenate([[zeta_opt], amps_opt, rel_phs])
         harm_results[f"{nh}_harmonic_amp_le_6"] = {
-            "B1_max": b1_best,
-            "B1_sq_max": b1_best**2,
-            "zeta": float(res.x[0]),
-            "amps": [float(x) for x in res.x[1:1 + nh]],
-            "rel_phases": [float(x) for x in res.x[1 + nh:]],
+            "B1_max": best_val,
+            "B1_sq_max": best_val**2,
+            "zeta": zeta_opt,
+            "amps": amps_opt,
+            "rel_phases": rel_phs,
+            "u_eff": u_eff,
+            "B1_u_reduction_M1024": b1_u_check,
+            "B1_fft_M512": b1_m512,
+            "B1_fft_M1024": b1_m1024,
         }
 
     # 2-stage cascaded single-frequency PINEM: U(beta2) D(zeta1) U(beta1) then drift zeta2
-    def b1_2stage(params) -> float:
+    def batch_2stage(b1: np.ndarray, z1: np.ndarray, b2: np.ndarray, z2: np.ndarray, dphi: np.ndarray) -> np.ndarray:
+        psi = np.exp(-2j * b1[:, None] * np.cos(thetas[None, :]))
+        ck = (np.fft.fft(psi, axis=1) / M) * np.exp(-1j * z1[:, None] * ns2[None, :])
+        psi = (np.fft.ifft(ck, axis=1) * M) * np.exp(-2j * b2[:, None] * np.cos(thetas[None, :] + dphi[:, None]))
+        ck = (np.fft.fft(psi, axis=1) / M) * np.exp(-1j * z2[:, None] * ns2[None, :])
+        psi = np.fft.ifft(ck, axis=1) * M
+        prob = np.abs(psi)**2
+        prob /= np.mean(prob, axis=1, keepdims=True)
+        return np.abs(np.mean(prob * ejth[None, :], axis=1))
+
+    def b1_2stage(params, m_loc: int = M) -> float:
+        tt = thetas if m_loc == M else 2.0 * math.pi * np.arange(m_loc) / m_loc
+        n2_loc = ns2 if m_loc == M else np.fft.fftfreq(m_loc, d=1.0 / m_loc)**2
+        ej = ejth if m_loc == M else np.exp(1j * tt)
         b1, z1, b2, z2, dphi = params
-        psi = np.exp(-2j * b1 * np.cos(thetas))
-        ck = (np.fft.fft(psi) / M) * np.exp(-1j * z1 * ns**2)
-        psi = np.fft.ifft(ck) * M
-        psi = psi * np.exp(-2j * b2 * np.cos(thetas + dphi))
-        ck = (np.fft.fft(psi) / M) * np.exp(-1j * z2 * ns**2)
-        psi = np.fft.ifft(ck) * M
+        psi = np.exp(-2j * b1 * np.cos(tt))
+        ck = (np.fft.fft(psi) / m_loc) * np.exp(-1j * z1 * n2_loc)
+        psi = (np.fft.ifft(ck) * m_loc) * np.exp(-2j * b2 * np.cos(tt + dphi))
+        ck = (np.fft.fft(psi) / m_loc) * np.exp(-1j * z2 * n2_loc)
+        psi = np.fft.ifft(ck) * m_loc
         prob = np.abs(psi)**2
         prob /= np.mean(prob)
-        return float(abs(np.mean(prob * np.exp(1j * thetas))))
+        return float(abs(np.mean(prob * ej)))
 
-    best2 = 0.0
-    best2_p = None
-    for _ in range(200):
-        p0 = np.array([
-            rng.uniform(0.5, 4.0),
-            rng.uniform(0.05, 1.6),
-            rng.uniform(0.5, 4.0),
-            rng.uniform(0.02, 0.8),
-            rng.uniform(-math.pi, math.pi),
-        ])
-        val = b1_2stage(p0)
-        if val > best2:
-            best2 = val
-            best2_p = p0
-    res2 = minimize(
-        lambda p: -b1_2stage(p) if (0.0 <= p[0] <= 4.0 and 0.0 <= p[2] <= 4.0 and p[1] >= 0.0 and p[3] >= 0.0) else 0.0,
-        best2_p,
+    bsz2 = 5000
+    b1s = rng.uniform(0.0, 4.0, bsz2)
+    b1s[:bsz2 // 2] = rng.uniform(0.0, 1.5, bsz2 // 2)  # explicitly cover weak precompression beta1 < 0.5
+    z1s = rng.uniform(0.0, math.pi, bsz2)
+    b2s = rng.uniform(0.0, 4.0, bsz2)
+    b2s[:bsz2 // 2] = rng.uniform(1.0, 4.0, bsz2 // 2)
+    z2s = rng.uniform(0.0, math.pi, bsz2)
+    z2s[:bsz2 // 2] = rng.uniform(0.0, 0.5, bsz2 // 2)
+    dps = rng.uniform(-math.pi, math.pi, bsz2)
+    vals2 = batch_2stage(b1s, z1s, b2s, z2s, dps)
+    top2 = np.argsort(vals2)[-20:][::-1]
+    seeds2 = [np.array([b1s[i], z1s[i], b2s[i], z2s[i], dps[i]]) for i in top2]
+    # Also include fractional-Talbot precompression benchmark seeds (Yalunin, Feist & Ropers, arXiv:2103.10921v2)
+    seeds2.append(np.array([math.pi / 8.0, math.pi / 2.0, 4.0, 0.085, 0.0]))
+    seeds2.append(np.array([0.44, 2.0 * math.pi * 0.24, 4.0, 0.085, 0.0]))
+
+    bounds2 = [(0.0, 4.0), (0.0, math.pi), (0.0, 4.0), (0.0, math.pi), (-math.pi, math.pi)]
+    b1_2st = -1.0
+    p2_best = None
+    for p0 in seeds2:
+        res2 = minimize(b1_2stage_neg := (lambda p: -b1_2stage(p)), p0, method="L-BFGS-B", bounds=bounds2)
+        val = -float(res2.fun)
+        if val > b1_2st:
+            b1_2st = val
+            p2_best = res2.x.copy()
+    res2_nm = minimize(
+        lambda p: -b1_2stage(p) if (0.0 <= p[0] <= 4.0 and 0.0 <= p[2] <= 4.0 and 0.0 <= p[1] <= math.pi and 0.0 <= p[3] <= math.pi) else 0.0,
+        p2_best,
         method="Nelder-Mead",
-        options={"maxiter": 6000, "xatol": 1e-10, "fatol": 1e-12},
+        options={"maxiter": 6000, "xatol": 1e-12, "fatol": 1e-15},
     )
-    b1_2st = -float(res2.fun)
+    if -float(res2_nm.fun) > b1_2st:
+        b1_2st = -float(res2_nm.fun)
+        p2_best = res2_nm.x.copy()
+
+    # Check tail energy convergence and M=512, 1024 agreement for 2-stage optimum
+    p = p2_best
+    psi = np.exp(-2j * p[0] * np.cos(thetas))
+    ck = (np.fft.fft(psi) / M) * np.exp(-1j * p[1] * ns2)
+    psi = (np.fft.ifft(ck) * M) * np.exp(-2j * p[2] * np.cos(thetas + p[4]))
+    ck = (np.fft.fft(psi) / M) * np.exp(-1j * p[3] * ns2)
+    tail_frac = float(np.sum(np.abs(ck[np.abs(ns) >= 100])**2) / np.sum(np.abs(ck)**2))
+    b1_2st_m512 = b1_2stage(p, m_loc=512)
+    b1_2st_m1024 = b1_2stage(p, m_loc=1024)
+    assert abs(b1_2st_m1024 - b1_2st) < 1e-11, f"2-stage M=1024 mismatch: {b1_2st_m1024} vs {b1_2st}"
+
+    # Reference benchmarks matching Yalunin, Feist & Ropers (arXiv:2103.10921v2)
+    z1_yal = 2.0 * math.pi * 0.24
+    res_yal = minimize(lambda z2: -b1_2stage([0.44, z1_yal, 4.0, z2[0], 0.0]), [0.085], method="Nelder-Mead", options={"xatol": 1e-13})
+    res_qt = minimize(lambda z2: -b1_2stage([math.pi / 8.0, math.pi / 2.0, 4.0, z2[0], 0.0]), [0.085], method="Nelder-Mead", options={"xatol": 1e-13})
+
+    # Assert strict hierarchy: 1-stage < 2-harmonic < 3-harmonic < 2-stage
+    assert b1_1stage < harm_results["2_harmonic_amp_le_6"]["B1_max"] < harm_results["3_harmonic_amp_le_6"]["B1_max"] < b1_2st
+
     harm_results["2_stage_cascaded_beta_le_4"] = {
         "B1_max": b1_2st,
         "B1_sq_max": b1_2st**2,
-        "beta1": float(res2.x[0]),
-        "zeta1": float(res2.x[1]),
-        "beta2": float(res2.x[2]),
-        "zeta2": float(res2.x[3]),
-        "dphi": float(res2.x[4]),
+        "beta1": float(p[0]),
+        "zeta1": float(p[1]),
+        "d1_over_zT": float(p[1] / (2.0 * math.pi)),
+        "beta2": float(p[2]),
+        "zeta2": float(p[3]),
+        "dphi": float(p[4]),
+        "fft_tail_frac_n_ge_100": tail_frac,
+        "B1_fft_M512": b1_2st_m512,
+        "B1_fft_M1024": b1_2st_m1024,
     }
-
-    # Check tail energy convergence for 2-stage optimum
-    p = res2.x
-    psi = np.exp(-2j * p[0] * np.cos(thetas))
-    ck = (np.fft.fft(psi) / M) * np.exp(-1j * p[1] * ns**2)
-    psi = (np.fft.ifft(ck) * M) * np.exp(-2j * p[2] * np.cos(thetas + p[4]))
-    ck = (np.fft.fft(psi) / M) * np.exp(-1j * p[3] * ns**2)
-    tail_frac = float(np.sum(np.abs(ck[np.abs(ns) >= 100])**2) / np.sum(np.abs(ck)**2))
-    harm_results["2_stage_cascaded_beta_le_4"]["fft_tail_frac_n_ge_100"] = tail_frac
+    harm_results["yalunin_2021_benchmarks"] = {
+        "dual_g1_0.44_d1_0.24lT_g2_4": {
+            "beta1": 0.44,
+            "zeta1": z1_yal,
+            "beta2": 4.0,
+            "zeta2": float(res_yal.x[0]),
+            "dphi": 0.0,
+            "B1": -float(res_yal.fun),
+            "B1_sq": float(res_yal.fun)**2,
+        },
+        "quarter_talbot_beta1_pi_8_zeta1_pi_2_beta2_4": {
+            "beta1": math.pi / 8.0,
+            "zeta1": math.pi / 2.0,
+            "beta2": 4.0,
+            "zeta2": float(res_qt.x[0]),
+            "dphi": 0.0,
+            "B1": -float(res_qt.fun),
+            "B1_sq": float(res_qt.fun)**2,
+        },
+    }
 
     return {
         "1_stage_pinem": {"x_opt": x1_opt, "B1_max": b1_1stage, "B1_sq_max": b1_1stage**2},
@@ -1057,7 +1176,7 @@ def main() -> None:
     t2 = time.time()
     print("Running Part 3: Multi-harmonic & 2-stage PINEM bunching optimization...", flush=True)
     p3 = optimize_multi_harmonic_pinem()
-    print(f"  done ({time.time() - t2:.2f}s), 1st={p3['1_stage_pinem']['B1_max']:.6f}, 2h={p3['2_harmonic_amp_le_6']['B1_max']:.6f}, 2st={p3['2_stage_cascaded_beta_le_4']['B1_max']:.6f}", flush=True)
+    print(f"  done ({time.time() - t2:.2f}s), 1st={p3['1_stage_pinem']['B1_max']:.6f}, 2h={p3['2_harmonic_amp_le_6']['B1_max']:.6f}, 3h={p3['3_harmonic_amp_le_6']['B1_max']:.6f}, 2st={p3['2_stage_cascaded_beta_le_4']['B1_max']:.6f}", flush=True)
 
     t3 = time.time()
     print("Running Part 4: Platform feasibility & SNR budgets...", flush=True)

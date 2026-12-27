@@ -34,8 +34,13 @@
     "comb_B1_1.0_arb": "[0.7786396715061379395898678625465654621956391732297170186616 +/- 3.67e-59]",
     "comb_B1_3.0_arb": "[0.9726044771163483919887753478669079848844590126237141110984 +/- 2.63e-59]",
     "graf_addition_max_err": 4.726604209672303e-16,
-    "pinem_2harm_B1_max": 0.7416141178595876,
-    "pinem_2stage_B1_max": 0.8935120413118457,
+    "pinem_2harm_B1_max": 0.7416141178595851,
+    "pinem_2harm_B1_sq_max": 0.5499914998086506,
+    "pinem_3harm_B1_max": 0.8137925269921044,
+    "pinem_3harm_B1_sq_max": 0.662258276988195,
+    "pinem_2stage_B1_max": 0.9691998214408107,
+    "pinem_2stage_B1_sq_max": 0.9393482938808995,
+    "pinem_yalunin_dual_ref_B1": 0.9691791440387683,
     "x1_arb": "[1.8411837813406593026436295136444433224361270390968192643505 +/- 6.89e-59]"
   },
   "theorem3": {
@@ -52,6 +57,7 @@
     "CsPbBr3_200keV_r10_SNR1_pinem_eta001": 0.0011579922000406195,
     "NV_200keV_r10_SNR1_pinem_eta001": 5.317800211548068e-06,
     "SiV_200keV_r10_SNR1_pinem_eta001": 8.838705487998241e-05,
+    "feasibility_realistic_clusters": "unestablished (idealized Dicke lower bounds only; Table 3.6 shows dipole-dipole coupling can collapse R to 0.054-3.71 at k0a=0.08-0.15)",
     "homodyne_fock_mean_err": 9.87820936160233e-12,
     "homodyne_fock_var_err": 6.764722115804034e-11
   }

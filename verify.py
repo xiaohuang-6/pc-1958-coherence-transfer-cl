@@ -334,13 +334,72 @@ def verify_theorem2(data: dict) -> dict:
     ratio_j = sp.simplify(dphi_dE / (-2 * zeta_expr / hbw))
     assert ratio_j == 1, f"Jitter ratio = {ratio_j}"
 
-    # Verify Part 3 JSON matches exact 1-stage PINEM optimum
+    # Verify Part 3 JSON matches exact 1-stage PINEM optimum and live re-evaluates multi-harmonic / 2-stage optima
     p3 = data["part3_pinem_optimization"]
     assert abs(p3["1_stage_pinem"]["B1_max"] - float(b1.mid())) < 1e-12
     assert abs(p3["1_stage_pinem"]["B1_sq_max"] - float(b1_sq.mid())) < 1e-12
-    assert p3["2_harmonic_amp_le_6"]["B1_max"] > float(b1.mid()) + 0.1
-    assert p3["2_stage_cascaded_beta_le_4"]["B1_max"] > float(b1.mid()) + 0.2
-    assert p3["2_stage_cascaded_beta_le_4"]["fft_tail_frac_n_ge_100"] < 1e-12
+
+    def eval_mh_fft(zeta: float, amps: list[float], rel_phs: list[float], m_loc: int = 512) -> float:
+        tt = 2.0 * math.pi * np.arange(m_loc) / m_loc
+        n2_loc = np.fft.fftfreq(m_loc, d=1.0 / m_loc) ** 2
+        phi_t = amps[0] * np.cos(tt)
+        for h in range(1, len(amps)):
+            phi_t = phi_t + amps[h] * np.cos((h + 1) * tt + rel_phs[h - 1])
+        ck = (np.fft.fft(np.exp(-1j * phi_t)) / m_loc) * np.exp(-1j * zeta * n2_loc)
+        psi_z = np.fft.ifft(ck) * m_loc
+        prob = np.abs(psi_z) ** 2
+        prob /= np.mean(prob)
+        return float(abs(np.mean(prob * np.exp(1j * tt))))
+
+    def eval_mh_u(zeta: float, amps: list[float], rel_phs: list[float], m_loc: int = 1024) -> float:
+        tt = 2.0 * math.pi * np.arange(m_loc) / m_loc
+        s = 2.0 * amps[0] * math.sin(zeta) * np.sin(tt)
+        for h in range(1, len(amps)):
+            u_h = 2.0 * amps[h] * math.sin((h + 1) * zeta)
+            s = s + u_h * np.sin((h + 1) * tt + rel_phs[h - 1])
+        return float(abs(np.mean(np.exp(1j * (tt + s)))))
+
+    def eval_2st_fft(b1p: float, z1p: float, b2p: float, z2p: float, dphi: float, m_loc: int = 512) -> float:
+        tt = 2.0 * math.pi * np.arange(m_loc) / m_loc
+        n2_loc = np.fft.fftfreq(m_loc, d=1.0 / m_loc) ** 2
+        psi = np.exp(-2j * b1p * np.cos(tt))
+        ck = (np.fft.fft(psi) / m_loc) * np.exp(-1j * z1p * n2_loc)
+        psi = (np.fft.ifft(ck) * m_loc) * np.exp(-2j * b2p * np.cos(tt + dphi))
+        ck = (np.fft.fft(psi) / m_loc) * np.exp(-1j * z2p * n2_loc)
+        psi = np.fft.ifft(ck) * m_loc
+        prob = np.abs(psi) ** 2
+        prob /= np.mean(prob)
+        return float(abs(np.mean(prob * np.exp(1j * tt))))
+
+    r2h = p3["2_harmonic_amp_le_6"]
+    r3h = p3["3_harmonic_amp_le_6"]
+    r2s = p3["2_stage_cascaded_beta_le_4"]
+    assert all(0.0 <= abs(a) <= 6.0 + 1e-12 for a in r2h["amps"]) and r2h["zeta"] >= 0.0
+    assert all(0.0 <= abs(a) <= 6.0 + 1e-12 for a in r3h["amps"]) and r3h["zeta"] >= 0.0
+    assert 0.0 <= r2s["beta1"] <= 4.0 + 1e-12 and 0.0 <= r2s["beta2"] <= 4.0 + 1e-12
+    assert r2s["zeta1"] >= 0.0 and r2s["zeta2"] >= 0.0
+
+    # Live re-evaluation and u-space reduction checks
+    v2h = eval_mh_fft(r2h["zeta"], r2h["amps"], r2h["rel_phases"])
+    u2h = eval_mh_u(r2h["zeta"], r2h["amps"], r2h["rel_phases"])
+    v3h = eval_mh_fft(r3h["zeta"], r3h["amps"], r3h["rel_phases"])
+    u3h = eval_mh_u(r3h["zeta"], r3h["amps"], r3h["rel_phases"])
+    v2s = eval_2st_fft(r2s["beta1"], r2s["zeta1"], r2s["beta2"], r2s["zeta2"], r2s["dphi"])
+    assert abs(v2h - r2h["B1_max"]) < 1e-11 and abs(u2h - r2h["B1_max"]) < 1e-11
+    assert abs(r2h["B1_sq_max"] - r2h["B1_max"] ** 2) < 1e-12
+    assert abs(v3h - r3h["B1_max"]) < 1e-11 and abs(u3h - r3h["B1_max"]) < 1e-11
+    assert abs(r3h["B1_sq_max"] - r3h["B1_max"] ** 2) < 1e-12
+    assert abs(v2s - r2s["B1_max"]) < 1e-11 and abs(r2s["B1_sq_max"] - r2s["B1_max"] ** 2) < 1e-12
+    assert r2s["fft_tail_frac_n_ge_100"] < 1e-12
+
+    # Strict nested-family hierarchy and expected ceilings
+    assert float(b1.mid()) < r2h["B1_max"] < r3h["B1_max"] < r2s["B1_max"]
+    assert r2h["B1_max"] > 0.741 and r3h["B1_max"] > 0.813 and r2s["B1_max"] > 0.969
+
+    # Cross-check Yalunin, Feist & Ropers (arXiv:2103.10921v2) dual-interaction benchmark
+    yb = p3["yalunin_2021_benchmarks"]["dual_g1_0.44_d1_0.24lT_g2_4"]
+    vy = eval_2st_fft(yb["beta1"], yb["zeta1"], yb["beta2"], yb["zeta2"], yb["dphi"])
+    assert abs(vy - yb["B1"]) < 1e-11 and yb["B1"] > 0.969
 
     return {
         "x1_arb": str(x1),
@@ -353,8 +412,10 @@ def verify_theorem2(data: dict) -> dict:
         "comb_B1_3.0_arb": str(comb_30),
         "graf_addition_max_err": max_graf_err,
         "jitter_ratio_sympy": int(ratio_j),
-        "pinem_2harm_B1": p3["2_harmonic_amp_le_6"]["B1_max"],
-        "pinem_2stage_B1": p3["2_stage_cascaded_beta_le_4"]["B1_max"],
+        "pinem_2harm_B1": r2h["B1_max"],
+        "pinem_3harm_B1": r3h["B1_max"],
+        "pinem_2stage_B1": r2s["B1_max"],
+        "pinem_yalunin_ref_B1": yb["B1"],
     }
 
 
@@ -565,13 +626,18 @@ def verify_manifest_and_summary(t1, t2, t3, t4, aud) -> dict:
     assert summary["problem"] == "PC-001958"
     assert summary["claim"] == "partial result"
     assert abs(summary["theorem2"]["B1_pinem1_max"] - float(flint.arb(t2["x1_arb"]).bessel_j(1).mid())) < 1e-12
+    assert abs(summary["theorem2"]["pinem_2harm_B1_max"] - t2["pinem_2harm_B1"]) < 1e-12
+    assert abs(summary["theorem2"]["pinem_3harm_B1_max"] - t2["pinem_3harm_B1"]) < 1e-12
+    assert abs(summary["theorem2"]["pinem_2stage_B1_max"] - t2["pinem_2stage_B1"]) < 1e-12
+    assert abs(summary["theorem2"]["pinem_yalunin_dual_ref_B1"] - t2["pinem_yalunin_ref_B1"]) < 1e-12
+    assert summary["theorem2"]["pinem_2harm_B1_max"] < summary["theorem2"]["pinem_3harm_B1_max"] < summary["theorem2"]["pinem_2stage_B1_max"]
     assert abs(summary["theorem3"]["fig1d_I_peak_SR"] - t3["fig1d_I_peak_SR"]) < 1e-10
     assert abs(summary["audits"]["eq4_printed_complex_max_err"] - aud["audit_C_printed_complex_err"]) < 1e-10
     assert abs(summary["audits"]["eq5_exponent_max_err"] - aud["audit_D_eq5_exponent_err"]) < 1e-10
 
     assert PROOF_PATH.exists(), "Missing proof.md"
     ptxt = PROOF_PATH.read_text(encoding="utf-8")
-    for anchor in ["Theorem 1", "Theorem 2", "Theorem 3", "Theorem 4", "0.581865224", "0.338567139", "arXiv:2209.05876", "arXiv:2010.14948", "partial result"]:
+    for anchor in ["Theorem 1", "Theorem 2", "Theorem 3", "Theorem 4", "0.581865224", "0.338567139", "0.813793", "0.969200", "arXiv:2103.10921", "Yalunin", "unestablished", "arXiv:2209.05876", "arXiv:2010.14948", "partial result"]:
         assert anchor in ptxt, f"Missing anchor in proof.md: {anchor}"
 
     assert MANIFEST_PATH.exists(), "Missing manifest.json"
@@ -602,7 +668,7 @@ def main() -> None:
 
     print("PC-1958 VERIFICATION SUMMARY")
     print(f"THM1 PASS | err_I_perp={t1['err_I_perp_rel']:.2e} err_I_par={t1['err_I_par_rel']:.2e} err_univ={t1['err_universal_g']:.2e} wigner={t1['max_wigner_err']:.2e} tensor={t1['err_tensor_vs_channel']:.2e} bochner={t1['err_bochner_classical_equiv']:.2e}")
-    print(f"THM2 PASS | x1={t2['x1_arb'][:22]} B1={t2['B1_pinem1_arb'][:22]} B1sq={t2['B1_pinem1_sq_arb'][:22]} graf={t2['graf_addition_max_err']:.2e} 2harm={t2['pinem_2harm_B1']:.6f} 2st={t2['pinem_2stage_B1']:.6f}")
+    print(f"THM2 PASS | x1={t2['x1_arb'][:22]} B1={t2['B1_pinem1_arb'][:22]} B1sq={t2['B1_pinem1_sq_arb'][:22]} graf={t2['graf_addition_max_err']:.2e} 2harm={t2['pinem_2harm_B1']:.6f} 3harm={t2['pinem_3harm_B1']:.6f} 2st={t2['pinem_2stage_B1']:.6f}")
     print(f"THM3 PASS | col_err={t3['dicke_col_sum_err']:.1e} fig1d_pk={t3['fig1d_I_peak_SR']:.4f} t_pk={t3['fig1d_t_peak_SR']:.3f} fig1c_pk={t3['fig1c_I_peak_SR']:.4f} live_Na3_err={t3['live_Na3_contrast_err']:.2e} magic_Jnn={t3['magic_angle_Jnn_k0a_0.08']:.4f}")
     print(f"THM4 PASS | hom_mean_err={t4['homodyne_fock_mean_err']:.2e} hom_var_err={t4['homodyne_fock_var_err']:.2e} SNR1(CsPbBr3,SiV,NV)=({t4['CsPbBr3_200keV_r10_SNR1_pinem_eta001']:.3e},{t4['SiV_200keV_r10_SNR1_pinem_eta001']:.3e},{t4['NV_200keV_r10_SNR1_pinem_eta001']:.3e})")
     print(f"AUDIT PASS | Sp01={aud['audit_A_Sp_01']} eq4_c_err={aud['audit_C_printed_complex_err']:.4f} eq4_r_err={aud['audit_C_printed_real_err']:.4f} eq4_fix={aud['audit_C_corrected_err']:.2e} eq5_err={aud['audit_D_eq5_exponent_err']:.4f}")
